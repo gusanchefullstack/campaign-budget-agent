@@ -9,6 +9,8 @@ Reasoning  - each reported primary/secondary value matches an independent recomp
              analyzed comparisons use visible tests and correct arm IDs; single-element
              credit is only given when the test changed one element; proposed-test cost
              equals arms x price + fees and fits_budget compares it with the money left.
+Coverage   - the answer addresses what the request asked for (test design, test cost,
+             creative edit or brief, completed comparison); warnings only.
 Decision   - allocations + unallocated == budget; only eligible case scopes; funded
              options are confirmed and meet the secondary limit; scope caps, latest ad
              limits and parsed shared caps hold; no better-ranked fundable option was
@@ -25,6 +27,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import sqlite3
 import sys
 from collections import Counter
@@ -61,7 +64,8 @@ class Ref:
         ph = ",".join("?" * len(sids)) or "''"
         self.dels = {d["delivery_id"]: d for d in q("delivery_report.sqlite", f"select * from delivery_report where scope_id in ({ph})", tuple(sids))}
         self.limits = q("ad_limits.sqlite", f"select * from ad_limits where scope_id in ({ph})", tuple(sids))
-        self.opt = {}
+        # Pool every delivery of the same (ad, scope): sums of spend, outcomes, numerators, denominators.
+        acc = {}
         for did, d in self.dels.items():
             if d["delivery_date"] > a:
                 continue
@@ -70,12 +74,21 @@ class Ref:
                         if not any(x in (r["measurement_definition"] or "").lower()[:40] for x in DECOYS)], a)
             s = latest(q("secondary_reports.sqlite", "select * from secondary_reports where delivery_id=? and metric=?",
                          (did, req["secondary_metric"])), a)
-            cnt = None if not o else o["count"]
-            rate = None
-            if s and s["numerator"] is not None and s["denominator"]:
-                rate = 100 * s["numerator"] / s["denominator"]
-            self.opt[(d["ad_id"], d["scope_id"])] = {"spend": d["spend_usd"], "outcomes": cnt, "rate": rate,
-                                                     "meets": None if rate is None else OPS[req["secondary_operator"]](rate, float(req["secondary_limit_pct"]))}
+            g = acc.setdefault((d["ad_id"], d["scope_id"]), {"spend": 0.0, "outcomes": 0, "o_ok": True, "num": 0, "den": 0, "s_ok": True})
+            g["spend"] += d["spend_usd"]
+            if o is None or o["count"] is None:
+                g["o_ok"] = False
+            else:
+                g["outcomes"] += o["count"]
+            if s is None or s["numerator"] is None:
+                g["s_ok"] = False
+            else:
+                g["num"] += s["numerator"]; g["den"] += s["denominator"]
+        self.opt = {}
+        for k, g in acc.items():
+            rate = 100 * g["num"] / g["den"] if g["s_ok"] and g["den"] else None
+            self.opt[k] = {"spend": g["spend"], "outcomes": g["outcomes"] if g["o_ok"] else None, "rate": rate,
+                           "meets": None if rate is None else OPS[req["secondary_operator"]](rate, float(req["secondary_limit_pct"]))}
 
     def ad_cap(self, scope_id, ad_id):
         a = self.req["as_of"]
@@ -171,7 +184,11 @@ def evaluate_case(req, row, trace):
                 issues.append(f"{c['comparison_id']} reported after as_of")
             if set(c["arms"]) - {a["arm_id"] for a in arms}:
                 warns.append(f"{c['comparison_id']} arms {c['arms']} differ from recorded arm IDs")
-            if len(c.get("varied", [])) > 1 and "credit" in (c.get("finding") or "").lower() and "whole ad" not in (c.get("finding") or "").lower():
+            f = (c.get("finding") or "").lower()
+            whole = ("as a whole", "whole ad", "not to a single", "cannot be credited", "can't be credited", "not be credited",
+                     "full ad", "entire ad", "whole version", "not isolate", "does not isolate", "cannot isolate",
+                     "package", "alone", "credited only to the ad")
+            if len(c.get("varied", [])) > 1 and "credit" in f and not any(w in f for w in whole):
                 warns.append(f"{c['comparison_id']}: several varied elements but finding credits an element")
         else:
             if c.get("comparison_id") is not None:
@@ -194,6 +211,25 @@ def evaluate_case(req, row, trace):
             seg = q("video_segment_metrics.sqlite", "select * from video_segment_metrics where segment_report_id=?", (cr["source_id"],))
             if not seg:
                 issues.append(f"creative cites unknown segment {cr['source_id']}")
+    # Coverage: does the answer address what the request asked for (as parsed from the question)?
+    parsed = next((s["output"] for s in trace["steps"] if s.get("llm") == "parse"), None) if trace else None
+    if parsed:
+        asks = parsed.get("asks") or {}
+        declined = re.search(r"no (follow-up )?test (is |was )?proposed|not propos|no follow-up test", row["rationale"], re.I)
+        if asks.get("proposed_test") and not any(c["status"] != "analyzed" for c in comps) and not declined:
+            warns.append("request asks for a test design but no proposed comparison is given")
+        if (parsed.get("test_pricing") or {}).get("per_arm_cost_usd") is not None and \
+                any(c["status"] != "analyzed" and "estimated_cost_usd" not in c for c in comps):
+            warns.append("test pricing was given but the proposed test has no cost fields")
+        if (asks.get("creative_edit") or asks.get("new_creative_brief")) and not creative:
+            warns.append("request asks for a creative edit or brief but none is given")
+        visible = []
+        if asks.get("completed_comparison") and ref.dels:
+            ph = ",".join("?" * len(ref.dels))
+            visible = q("ab_tests.sqlite", f"select distinct comparison_id from ab_tests where delivery_id in ({ph}) and reported_on<=?",
+                        (*ref.dels, req["as_of"]))
+        if visible and not any(c["status"] == "analyzed" for c in comps):
+            warns.append("request asks about a completed comparison visible by as_of but none is analyzed")
     steps.append(f"reasoning: {len(metrics)} metric rows re-derived ({mism} mismatches), {len(comps)} comparisons, {len(creative)} creative recs")
 
     # ---------------- Decision

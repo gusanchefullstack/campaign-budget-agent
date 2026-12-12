@@ -77,6 +77,13 @@ def main():
          "## Providers and models", "",
          *[f"- Anthropic `{m}` (structured JSON outputs, effort `low`). Parse and narrate calls were sent through the "
            f"Message Batches API (50% price); creative descriptions and rubrics were synchronous." for m in models], "",
+         "## How this run was executed", "",
+         "The run log spans several invocations of the same command, all counted here: the first was stopped by an account "
+         "spend limit after the parse batch (the 500 parse results were kept in the response cache); it was resumed and the "
+         "narrate batch completed; after the evaluator found 10 cases where one ad ran twice in the same placement, the planner "
+         "was fixed to pool those deliveries and only the affected narrate calls were re-issued (a further small rerun followed a "
+         "formatting fix). Every billed call is included in the totals below. The submitted rows use one parse and one narrate "
+         "response per request (500 + 500); other calls were replayed from the cache at no cost.", "",
          "## Totals for this run", "",
          f"- Model calls billed: **{len(billed)}** (plus {len(recs) - len(billed)} answered from the local response cache, 0 tokens)",
          f"- Input tokens (incl. cache reads/writes): **{tin:,}**",
