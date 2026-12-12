@@ -59,6 +59,9 @@ request ──► tools (SQLite + briefs, cutoff-tagged) ──► parse (LLM) �
 ### Decision rules (deterministic)
 
 - Fund only eligible scopes of the case; a blank scope cap means uncapped.
+- One option per (ad, scope): when the same ad ran more than once in a placement, spend,
+  outcomes and secondary counts are pooled, and a pending report on any of them makes the
+  pooled value pending.
 - Primary metric uses the request's `success_event` from outcome-stage reports, latest
   report with `reported_on <= as_of`; dashboard placeholders, operational exports and
   rolling windows never count; a null count is **pending** and not fundable.
@@ -109,18 +112,30 @@ for each case, writes a verdict with reasons and the relevant steps from the age
   recomputation; analyzed comparisons exist, are visible by `as_of` and use recorded arm IDs;
   single-element credit is challenged when several elements varied; proposed-test cost equals
   arms × price + fees and `fits_budget` matches the money left after rollout.
+- **Coverage** (warnings): a requested test design, test cost, creative edit or brief, or
+  analysis of a visible completed comparison is present.
 - **Decision**: allocations + unallocated = budget; only eligible case scopes; funded options
   are confirmed and meet the secondary limit; scope caps, ad limits and shared caps hold; no
   fundable cheaper option was left with room while budget sat idle.
 
-On the 37 worked samples: 37/37 PASS, 37/37 allocation and unallocated-budget matches with
-the worked plans, and a comparison is produced for every sample that has one.
+Results:
+
+- Worked samples (accuracy): 37/37 PASS, 37/37 allocation and unallocated-budget matches with
+  the worked plans, and a comparison is produced for every sample that has one.
+- Scored set (internal consistency): 500/500 PASS in `evaluation/evaluation.md`. The first
+  pass found 10 failures (an ad that ran twice in one placement was not pooled); the planner
+  was fixed and those cases re-run, not hand-edited.
+- An allocator written separately during development agrees on 439 of 500 scored plans. The
+  61 differences are cases with request terms it does not parse (blocks, shared caps,
+  exclusions, minimum outcomes, per-ad values) or pooled deliveries, plus one case where it
+  counted an operational dashboard row that the request says not to use.
 
 ## Reproducibility and cost
 
 - All arithmetic is deterministic; model calls use structured JSON outputs at effort `low`.
   Model wording can vary between runs (the API does not offer sampling seeds for this model);
   the on-disk cache (`runs/llm_cache/`) makes re-runs on the same inputs identical and free.
-- Typical cost with the Message Batches API: about $0.04 per request on `claude-opus-5-5`
-  plus a one-time ~$3 for creative descriptions and rubrics. See `evaluation/usage_report.md`
-  for the measured numbers of the submitted run.
+- Measured cost of the submitted run with the Message Batches API: $13.16 for 500 requests
+  (about $0.026 per request, including the re-issued calls after fixes) on `claude-opus-5-5`,
+  plus a one-time $3.06 for creative descriptions and rubrics. Details in
+  `evaluation/usage_report.md`.
