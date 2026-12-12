@@ -109,7 +109,7 @@ Requires `ffmpeg` on `PATH` for video contact sheets. Details: [code/README.md](
 Its data (`docs/data/`) currently shows the refined run after submission, with the two regenerated cases marked:
 
 ```bash
-python3 code/build_explorer.py --output code/runs/postfix/output.csv --traces code/runs/traces \
+python3 code/build_explorer.py --output code/evaluation/postfix/output.csv --traces code/runs/traces \
   --evaluation code/evaluation/postfix/evaluation.md --submitted output.csv --label "refined run after submission"
 ```
 
