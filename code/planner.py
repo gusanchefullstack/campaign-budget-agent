@@ -66,6 +66,9 @@ class Option:
     projected_outcomes: int | None = None
     block_price: float | None = None
     notes: list = field(default_factory=list)
+    delivery_ids: list = field(default_factory=list)
+    outcome_reports: list = field(default_factory=list)
+    sec_reports: list = field(default_factory=list)
 
     @property
     def cpa(self):
@@ -73,36 +76,51 @@ class Option:
 
 
 def build_options(ev: Evidence) -> list[Option]:
+    """One option per (ad, scope). Several deliveries of the same ad in the same scope are
+    pooled: spend and outcomes are summed, secondary numerators/denominators are summed.
+    A pending or missing report on any pooled delivery makes the pooled value pending/unavailable."""
     req = ev.request
     op, lim = req["secondary_operator"], float(req["secondary_limit_pct"])
     scopes = {s["scope_id"]: s for s in ev.scopes}
-    out = []
+    groups: dict[tuple[str, str], list[dict]] = {}
     for d in ev.deliveries:
         if d.get("via_comparison") or d["scope_id"] not in scopes or d["after_cutoff"]:
             continue
-        did = d["delivery_id"]
-        o = _latest([r for r in ev.outcomes if r["delivery_id"] == did and qualifying_outcome_row(r, req["success_event"])])
-        s = _latest([r for r in ev.secondary if r["delivery_id"] == did and r["metric"] == req["secondary_metric"]])
-        if o is None:
-            outcomes, ostat = None, "unavailable"
-        elif o["count"] is None:
-            outcomes, ostat = None, "pending"
-        else:
-            outcomes, ostat = o["count"], "confirmed"
-        if s is None:
-            num = den = rate = None; sstat = "unavailable"
-        elif s["numerator"] is None:
-            num, den, rate, sstat = None, s["denominator"], None, "pending"
-        elif not s["denominator"]:
-            num, den, rate, sstat = s["numerator"], s["denominator"], None, "unavailable"
-        else:
-            num, den = s["numerator"], s["denominator"]
-            rate, sstat = round(100 * num / den, 2), "confirmed"
+        groups.setdefault((d["ad_id"], d["scope_id"]), []).append(d)
+    out = []
+    for (ad_id, scope_id), dels in groups.items():
+        ostats, sstats, outcomes, num, den, oreps, sreps = [], [], 0, 0, 0, [], []
+        for d in dels:
+            did = d["delivery_id"]
+            o = _latest([r for r in ev.outcomes if r["delivery_id"] == did and qualifying_outcome_row(r, req["success_event"])])
+            s = _latest([r for r in ev.secondary if r["delivery_id"] == did and r["metric"] == req["secondary_metric"]])
+            if o is None:
+                ostats.append("unavailable")
+            elif o["count"] is None:
+                ostats.append("pending"); oreps.append(o["report_id"])
+            else:
+                ostats.append("confirmed"); outcomes += o["count"]; oreps.append(o["report_id"])
+            if s is None:
+                sstats.append("unavailable")
+            elif s["numerator"] is None:
+                sstats.append("pending"); sreps.append(s["report_id"]); den += s["denominator"] or 0
+            else:
+                sstats.append("confirmed"); num += s["numerator"]; den += s["denominator"] or 0; sreps.append(s["report_id"])
+        ostat = "pending" if "pending" in ostats else ("unavailable" if "unavailable" in ostats else "confirmed")
+        sstat = "pending" if "pending" in sstats else ("unavailable" if "unavailable" in sstats else "confirmed")
+        if sstat == "confirmed" and not den:
+            sstat = "unavailable"
+        rate = round(100 * num / den, 2) if sstat == "confirmed" else None
         meets = None if rate is None else OPS[op](100 * num / den, lim)
-        out.append(Option(ad_id=d["ad_id"], scope_id=d["scope_id"], delivery_id=did, spend=d["spend_usd"],
-                          outcomes=outcomes, outcome_status=ostat, outcome_report=o and o["report_id"],
-                          sec_num=num, sec_den=den, sec_rate=rate, sec_status=sstat, sec_report=s and s["report_id"],
-                          meets_limit=meets, eligible=bool(scopes[d["scope_id"]]["eligible"])))
+        out.append(Option(ad_id=ad_id, scope_id=scope_id, delivery_id=dels[0]["delivery_id"],
+                          spend=round(sum(d["spend_usd"] for d in dels), 2),
+                          outcomes=outcomes if ostat == "confirmed" else None, outcome_status=ostat,
+                          outcome_report=oreps[0] if oreps else None,
+                          sec_num=num if sstat == "confirmed" else None,
+                          sec_den=den or None,
+                          sec_rate=rate, sec_status=sstat, sec_report=sreps[0] if sreps else None,
+                          meets_limit=meets, eligible=bool(scopes[scope_id]["eligible"]),
+                          delivery_ids=[d["delivery_id"] for d in dels], outcome_reports=oreps, sec_reports=sreps))
     return out
 
 
@@ -203,7 +221,8 @@ def allocate(ev: Evidence, params: dict | None = None) -> dict:
                 best = (merit, o)
         if best:
             o = best[1]
-            allocs.append({"ad_variant_id": o.ad_id, "scope": {"scope_id": o.scope_id}, "allocation_usd": o.block_price})
+            price = int(o.block_price) if float(o.block_price).is_integer() else o.block_price
+            allocs.append({"ad_variant_id": o.ad_id, "scope": {"scope_id": o.scope_id}, "allocation_usd": price})
             left -= o.block_price
     else:
         for o in fundable:

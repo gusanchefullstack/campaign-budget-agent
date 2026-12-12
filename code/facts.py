@@ -178,20 +178,24 @@ def evidence_refs(ev: Evidence, plan: dict, opts: list[Option]) -> list[dict]:
     for o in opts:
         if not o.eligible:
             continue
-        refs.append({"source_id": o.delivery_id, "detail": f"{o.ad_id} in {o.scope_id}: ${_money(o.spend)} spend"})
-        if o.outcome_report:
-            refs.append({"source_id": o.outcome_report,
-                         "detail": f"{o.ad_id} {o.outcomes} qualifying {req['success_event']}" if o.outcome_status == "confirmed"
-                         else f"{o.ad_id} qualifying outcome pending at cutoff"})
-        if o.sec_report:
-            sec = next(x for x in ev.secondary if x["report_id"] == o.sec_report)
-            if o.sec_status == "confirmed":
-                d = f"{o.ad_id} {req['secondary_metric']} {o.sec_num} of {o.sec_den} over {sec['window_days']} days ({o.sec_rate}%)"
-            elif o.sec_status == "pending":
+        pooled = len(o.delivery_ids) > 1
+        for did in o.delivery_ids:
+            d = next(x for x in ev.deliveries if x["delivery_id"] == did)
+            refs.append({"source_id": did, "detail": f"{o.ad_id} in {o.scope_id}: ${_money(d['spend_usd'])} spend"
+                         + (f" (pooled with {len(o.delivery_ids) - 1} other delivery of the same ad and scope)" if pooled else "")})
+        for rid in o.outcome_reports:
+            r = next(x for x in ev.outcomes if x["report_id"] == rid)
+            refs.append({"source_id": rid, "detail": f"{o.ad_id} {r['count']} qualifying {req['success_event']} ({r['delivery_id']})"
+                         if r["count"] is not None else f"{o.ad_id} qualifying outcome pending at cutoff ({r['delivery_id']})"})
+        for rid in o.sec_reports:
+            sec = next(x for x in ev.secondary if x["report_id"] == rid)
+            if sec["numerator"] is not None and sec["denominator"]:
+                d = f"{o.ad_id} {req['secondary_metric']} {sec['numerator']} of {sec['denominator']} over {sec['window_days']} days"
+            elif sec["numerator"] is None:
                 d = f"{o.ad_id} {req['secondary_metric']} pending" + (f", expected {sec['settles_on']}" if sec.get("settles_on") else "")
             else:
                 d = f"{o.ad_id} {req['secondary_metric']} unavailable (zero denominator)"
-            refs.append({"source_id": o.sec_report, "detail": d})
+            refs.append({"source_id": rid, "detail": d + (f" ({sec['delivery_id']})" if pooled else "")})
     for (scope_id, ad_id), l in sorted(plan["caps"].items()):
         refs.append({"source_id": l["limit_id"],
                      "detail": f"{ad_id} in {scope_id}: max ${_money(l['max_spend_usd'])}" if l["max_spend_usd"] is not None

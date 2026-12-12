@@ -165,6 +165,9 @@ def assemble(cs: "Case", text: dict) -> dict:
             c.pop("decision_rule", None)
             if c.get("comparison_id") not in valid:
                 continue
+            rec = next((x for x in comps if x["comparison_id"] == c["comparison_id"]), None)
+            if rec:  # recorded arm IDs are authoritative
+                c["arms"] = [a["arm_id"] for a in rec["arms"]]
         comparisons.append(c)
     creative = [{k: v for k, v in c.items()} for c in text["creative_recommendations"]
                 if c.get("source_id") in (None, *valid)]
