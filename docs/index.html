@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campaign Budget Agent · Decision Explorer</title>
+<meta name="description" content="Browse the 500 budget decisions made by an AI campaign allocation agent, with the evidence, reasoning and step-by-step agent trace behind each one.">
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--ink:#16191d;--muted:#5d6671;--faint:#8a929c;--line:#e3e6ea;--soft:#f0f2f5;
+  --accent:#2f5bd3;--accent-soft:#e8eefc;--ok:#1d7a4a;--ok-soft:#e4f4ea;--warn:#9a6200;--warn-soft:#fdf2dc;--bad:#b3261e;--bad-soft:#fbe6e4;
+  --llm:#7a3fc2;--llm-soft:#f1e9fb;--py:#0f6f78;--py-soft:#e2f3f4;
+  --radius:10px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1114;--panel:#171a1f;--ink:#e8eaed;--muted:#a1a9b3;--faint:#78818b;--line:#2a2f36;--soft:#1f2329;
+  --accent:#7d9cf0;--accent-soft:#1e2740;--ok:#5cc08a;--ok-soft:#16291f;--warn:#e0aa4a;--warn-soft:#2e2414;--bad:#f08a80;--bad-soft:#331a18;
+  --llm:#b98cf0;--llm-soft:#261c33;--py:#5cc4cc;--py-soft:#14292b;
+}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--accent)}
+code,.mono{font-family:var(--mono);font-size:12.5px}
+header.top{padding:18px 24px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+.top h1{margin:0;font-size:19px;letter-spacing:-.01em}
+.top p{margin:4px 0 0;color:var(--muted);max-width:900px}
+.pipeline{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px;font-size:12px}
+.pipeline span.node{padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--soft)}
+.pipeline span.node.llm{background:var(--llm-soft);color:var(--llm);border-color:transparent}
+.pipeline span.node.py{background:var(--py-soft);color:var(--py);border-color:transparent}
+.pipeline .arrow{color:var(--faint)}
+.stats{display:flex;flex-wrap:wrap;gap:22px;margin-top:12px}
+.stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.stat small{color:var(--muted);font-size:12px}
+.layout{display:grid;grid-template-columns:360px 1fr;height:calc(100vh - var(--hh,170px))}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+.filters{padding:12px;border-bottom:1px solid var(--line);display:grid;gap:8px}
+.filters input,.filters select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.filters .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.count{font-size:12px;color:var(--muted)}
+#list{overflow:auto;flex:1;margin:0;padding:0;list-style:none}
+#list li{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+#list li:hover{background:var(--soft)}
+#list li.active{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+#list .l1{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+#list .l2{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list .l3{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}
+main{overflow:auto;min-height:0;padding:20px 26px 60px}
+.empty{color:var(--muted);padding:40px 0}
+.chip{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11.5px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}.chip.warn{background:var(--warn-soft);color:var(--warn)}
+.chip.bad{background:var(--bad-soft);color:var(--bad)}.chip.acc{background:var(--accent-soft);color:var(--accent)}
+.chip.llm{background:var(--llm-soft);color:var(--llm)}.chip.py{background:var(--py-soft);color:var(--py)}
+.case-head h2{margin:0;font-size:20px}
+.case-head .sub{color:var(--muted)}
+.tabs{display:flex;gap:4px;margin:16px 0 14px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:none;padding:8px 12px;font:inherit;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:14px}
+.card h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.question{font-size:15px;line-height:1.55}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px 18px;margin-top:12px}
+.kv div small{display:block;color:var(--faint);font-size:11.5px}
+.kv div span{font-variant-numeric:tabular-nums}
+.alloc{display:flex;flex-wrap:wrap;gap:12px;align-items:stretch}
+.alloc .pill{border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:170px}
+.alloc .pill b{font-size:20px;display:block;font-variant-numeric:tabular-nums}
+.alloc .pill.none{color:var(--muted)}
+.bar{height:8px;border-radius:99px;background:var(--soft);overflow:hidden;display:flex;margin:12px 0 4px}
+.bar i{display:block;height:100%}
+.rationale{font-size:14.5px;line-height:1.6;margin:0}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:12px;white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.win td{background:var(--ok-soft)}
+.scroll{overflow-x:auto}
+ul.plain{margin:0;padding-left:18px}
+ul.plain li{margin:3px 0}
+.ev{display:grid;gap:4px}
+.ev div{display:grid;grid-template-columns:190px 1fr;gap:10px;padding:4px 0;border-bottom:1px dashed var(--line)}
+.ev div:last-child{border:0}
+.step{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);margin-bottom:12px;position:relative}
+.step>summary{list-style:none;cursor:pointer;padding:11px 14px;display:flex;gap:10px;align-items:center}
+.step>summary::-webkit-details-marker{display:none}
+.step>summary .n{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:var(--soft);flex:none}
+.step>summary .t{font-weight:600}
+.step>summary .d{color:var(--muted);font-size:12.5px;margin-left:auto;text-align:right}
+.step .body{padding:0 14px 14px;border-top:1px solid var(--line)}
+.step .body>*:first-child{margin-top:12px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chips .chip.cited{background:var(--accent-soft);color:var(--accent)}
+pre.raw{background:var(--soft);padding:10px;border-radius:8px;overflow:auto;max-height:420px;font-size:12px;margin:10px 0 0}
+details.rawwrap>summary{cursor:pointer;color:var(--muted);font-size:12px;margin-top:10px}
+.note{color:var(--muted);font-size:12.5px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:6px 0 2px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.back{display:none}
+footer.foot{color:var(--faint);font-size:12px;margin-top:30px}
+@media (max-width:860px){
+  .layout{grid-template-columns:1fr;height:auto}
+  aside{max-height:none}
+  #list{max-height:60vh}
+  body.detail aside{display:none}
+  body:not(.detail) main{display:none}
+  .back{display:inline-block;margin-bottom:10px}
+  .ev div{grid-template-columns:1fr}
+  main{padding:16px}
+}
+</style>
+</head>
+<body>
+<header class="top" id="top">
+  <h1>Campaign Budget Agent · Decision Explorer</h1>
+  <p>An AI agent that decides where a marketing client's next ad budget should go, based on delivery, outcome and A/B-test evidence available up to a cutoff date. This page shows all 500 scored requests: the decision, the reasons behind it, and the agent trace step by step.</p>
+  <div class="pipeline" aria-label="Agent pipeline">
+    <span class="node py">gather evidence</span><span class="arrow">→</span>
+    <span class="node llm">creative rubric</span><span class="arrow">→</span>
+    <span class="node llm">parse request</span><span class="arrow">→</span>
+    <span class="node py">planner (allocate)</span><span class="arrow">→</span>
+    <span class="node py">facts (comparisons, test math)</span><span class="arrow">→</span>
+    <span class="node llm">narrate</span><span class="arrow">→</span>
+    <span class="node">validate → output row</span>
+    <span class="note" style="margin-left:6px"><span class="chip llm">LLM</span> <span class="chip py">Python</span></span>
+  </div>
+  <div class="stats" id="stats"></div>
+</header>
+<div class="layout">
+  <aside>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Search case, brand, ad, question…" aria-label="Search">
+      <div class="row">
+        <select id="fBrand" aria-label="Brand"><option value="">All brands</option></select>
+        <select id="fObj" aria-label="Objective"><option value="">All objectives</option></select>
+      </div>
+      <div class="row">
+        <select id="fKind" aria-label="Kind">
+          <option value="">All decisions</option>
+          <option value="full">Budget fully spent</option>
+          <option value="partial">Partly unspent</option>
+          <option value="none">Nothing funded</option>
+          <option value="multi">Split across placements</option>
+          <option value="test">Proposes a test</option>
+          <option value="comp">Uses completed comparison</option>
+          <option value="creative">Creative recommendations</option>
+        </select>
+        <select id="fSort" aria-label="Sort">
+          <option value="id">Sort: case</option>
+          <option value="budget">Sort: budget ↓</option>
+          <option value="unalloc">Sort: unspent ↓</option>
+          <option value="evidence">Sort: evidence cited ↓</option>
+        </select>
+      </div>
+      <div class="count" id="count"></div>
+    </div>
+    <ul id="list" role="listbox" aria-label="Cases"></ul>
+  </aside>
+  <main id="main"><div class="empty">Loading…</div></main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const usd = (v, d) => v == null || v === '' ? '—' : '$' + Number(v).toLocaleString('en-US', {minimumFractionDigits: d ?? (Number(v) % 1 ? 2 : 0), maximumFractionDigits: 2});
+const num = v => v == null ? '—' : Number(v).toLocaleString('en-US', {maximumFractionDigits: 2});
+const human = s => String(s ?? '').replace(/_/g, ' ');
+const cmpOp = {'<=':'≤','>=':'≥','<':'<','>':'>'};
+const statusChip = s => {
+  const cls = {confirmed:'ok', analyzed:'ok', pending:'warn', partial_window:'warn', projected:'acc', proposed:'acc', unavailable:'bad'}[s] || '';
+  return `<span class="chip ${cls}">${esc(human(s))}</span>`;
+};
+const limitChip = m => m === true ? '<span class="chip ok">within limit</span>' : m === false ? '<span class="chip bad">breaks limit</span>' : '<span class="chip warn">not established</span>';
+
+let DATA, CASES = [], current = null, tab = 'decision';
+const cache = new Map();
+
+function sizeLayout(){ document.documentElement.style.setProperty('--hh', $('#top').offsetHeight + 'px'); }
+addEventListener('resize', sizeLayout);
+
+async function init(){
+  try {
+    DATA = await (await fetch('data/index.json')).json();
+  } catch (e) {
+    $('#main').innerHTML = `<div class="empty">Could not load data/index.json. If you opened this file directly, serve the folder instead: <code>python3 -m http.server -d docs</code>.</div>`;
+    return;
+  }
+  CASES = DATA.cases;
+  const m = DATA.meta;
+  $('#stats').innerHTML = [
+    [m.cases, 'requests decided'], [m.brands, 'brands'], [usd(m.budget), 'total budget'],
+    [usd(m.allocated) + ` <small>(${Math.round(100*m.allocated/m.budget)}%)</small>`, 'allocated'],
+    [m.completed_comparisons, 'completed A/B comparisons used'], [m.proposed_tests, 'new tests proposed'],
+    [`${m.pass}/${m.cases}`, 'evaluator PASS'],
+  ].map(([b, s]) => `<div class="stat"><b>${b}</b><small>${s}</small></div>`).join('');
+  const brands = [...new Set(CASES.map(c => c.brand))].sort();
+  $('#fBrand').insertAdjacentHTML('beforeend', brands.map(b => `<option>${esc(b)}</option>`).join(''));
+  const objs = [...new Set(CASES.map(c => c.objective))].sort();
+  $('#fObj').insertAdjacentHTML('beforeend', objs.map(o => `<option value="${esc(o)}">${esc(human(o))}</option>`).join(''));
+  ['#q','#fBrand','#fObj','#fKind','#fSort'].forEach(s => $(s).addEventListener('input', renderList));
+  sizeLayout();
+  renderList();
+  const fromHash = location.hash.slice(1);
+  open(CASES.some(c => c.id === fromHash) ? fromHash : CASES[0].id, !fromHash);
+}
+
+function filtered(){
+  const q = $('#q').value.trim().toLowerCase(), b = $('#fBrand').value, o = $('#fObj').value, k = $('#fKind').value, s = $('#fSort').value;
+  let rows = CASES.filter(c =>
+    (!b || c.brand === b) && (!o || c.objective === o) &&
+    (!q || [c.id, c.brand, c.campaign, c.campaign_title, c.question, c.funded.join(' ')].join(' ').toLowerCase().includes(q)) &&
+    (!k || (k === 'full' && c.unallocated === 0 && c.allocated > 0) || (k === 'partial' && c.unallocated > 0 && c.allocated > 0) ||
+           (k === 'none' && c.allocated === 0) || (k === 'multi' && c.placements > 1) || (k === 'test' && c.proposed_tests > 0) ||
+           (k === 'comp' && c.completed_comparisons > 0) || (k === 'creative' && c.creative_recs > 0)));
+  const by = {budget: c => -c.budget, unalloc: c => -c.unallocated, evidence: c => -c.evidence}[s];
+  if (by) rows = [...rows].sort((x, y) => by(x) - by(y));
+  return rows;
+}
+
+function renderList(){
+  const rows = filtered();
+  $('#count').textContent = `${rows.length} of ${CASES.length} cases`;
+  $('#list').innerHTML = rows.map(c => {
+    const funded = c.allocated === 0 ? '<span class="chip warn">nothing funded</span>' : c.funded.map(a => `<span class="chip acc">${esc(a)}</span>`).join('');
+    return `<li role="option" data-id="${c.id}" class="${c.id === current ? 'active' : ''}" aria-selected="${c.id === current}">
+      <div class="l1"><span>${esc(c.id)} · ${esc(c.brand)}</span><span class="mono">${usd(c.allocated)} / ${usd(c.budget)}</span></div>
+      <div class="l2">${esc(c.question)}</div>
+      <div class="l3">${funded}${c.proposed_tests ? '<span class="chip">test proposed</span>' : ''}${c.completed_comparisons ? '<span class="chip">A/B result</span>' : ''}</div></li>`;
+  }).join('') || '<li class="note">No cases match.</li>';
+}
+$('#list').addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) open(li.dataset.id); });
+addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id && id !== current && CASES.some(c => c.id === id)) open(id, true); });
+
+async function open(id, quiet){
+  current = id;
+  if (!quiet) history.replaceState(null, '', '#' + id);
+  document.querySelectorAll('#list li').forEach(li => { const on = li.dataset.id === id; li.classList.toggle('active', on); li.setAttribute('aria-selected', on); });
+  if (!quiet) document.body.classList.add('detail');
+  $('#main').innerHTML = '<div class="empty">Loading case…</div>';
+  let c = cache.get(id);
+  if (!c) {
+    try { c = await (await fetch(`data/cases/${id}.json`)).json(); cache.set(id, c); }
+    catch (e) { $('#main').innerHTML = `<div class="empty">Could not load ${esc(id)}.</div>`; return; }
+  }
+  if (current === id) renderCase(id, c);
+}
+
+function renderCase(id, c){
+  const s = CASES.find(x => x.id === id), r = c.request, d = c.decision;
+  const sec = `${human(r.secondary_metric)} ${cmpOp[r.secondary_operator] || esc(r.secondary_operator)} ${esc(r.secondary_limit_pct)}%`;
+  $('#main').innerHTML = `
+    <button class="back chip" onclick="document.body.classList.remove('detail')">← All cases</button>
+    <div class="case-head">
+      <h2>${esc(id)} · ${esc(s.brand)}</h2>
+      <div class="sub">${esc(c.campaign?.title || '')} <span class="mono">(${esc(r.campaign_id)})</span>
+        · evaluator ${s.verdict === 'PASS' ? '<span class="chip ok">PASS</span>' : `<span class="chip bad">${esc(s.verdict)}</span>`}</div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button data-tab="decision" class="${tab==='decision'?'on':''}">Decision</button>
+      <button data-tab="trace" class="${tab==='trace'?'on':''}">Agent trace (${c.steps.length} steps)</button>
+    </div>
+    <div id="pane"></div>
+    <footer class="foot">Data: the submitted <code>output.csv</code>, the scored agent traces and the evaluator report. Rebuild with <code>python3 code/build_explorer.py</code>.</footer>`;
+  $('#main').querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderCase(id, c); });
+  $('#pane').innerHTML = tab === 'decision' ? decisionView(r, d, c, sec) : traceView(c, d);
+  $('#main').scrollTop = 0;
+}
+
+function decisionView(r, d, c, sec){
+  const budget = Number(r.budget_usd), allocs = d.allocations_json, unalloc = d.unallocated_budget_usd;
+  const palette = ['var(--accent)','var(--py)','var(--llm)','var(--ok)','var(--warn)'];
+  const bar = allocs.map((a, i) => `<i style="width:${100*a.allocation_usd/budget}%;background:${palette[i%palette.length]}" title="${esc(a.ad_variant_id)} ${usd(a.allocation_usd)}"></i>`).join('');
+  const valueNote = [r.outcome_value_usd && `outcome value ${usd(r.outcome_value_usd)}`, r.incentive_cost_usd && `incentive cost ${usd(r.incentive_cost_usd)}`].filter(Boolean).join(' · ');
+  return `
+  <div class="card"><h3>Request</h3>
+    <div class="question">${esc(r.question)}</div>
+    <div class="kv">
+      <div><small>Budget</small><span>${usd(budget)}</span></div>
+      <div><small>Optimize</small><span>${esc(human(r.objective))}</span></div>
+      <div><small>Success event</small><span>${esc(human(r.success_event))}</span></div>
+      <div><small>Limit</small><span>${sec}</span></div>
+      <div><small>Evidence cutoff (as_of)</small><span>${esc(r.as_of)}</span></div>
+      <div><small>Decision deadline</small><span>${esc(r.decision_deadline)}</span></div>
+      ${valueNote ? `<div><small>Given values</small><span>${valueNote}</span></div>` : ''}
+    </div>
+  </div>
+  <div class="card"><h3>Allocation</h3>
+    <div class="alloc">
+      ${allocs.map((a, i) => `<div class="pill"><small class="note">${esc(a.ad_variant_id)} in <span class="mono">${esc(a.scope.scope_id)}</span></small><b style="color:${palette[i%palette.length]}">${usd(a.allocation_usd)}</b></div>`).join('')}
+      <div class="pill none"><small class="note">Left unspent</small><b>${usd(unalloc)}</b></div>
+    </div>
+    <div class="bar">${bar}</div><div class="note">${usd(budget - unalloc)} of ${usd(budget)} allocated</div>
+  </div>
+  <div class="card"><h3>Why</h3><p class="rationale">${esc(d.rationale)}</p></div>
+  ${metricsTable(d.decision_metrics_json, allocs)}
+  ${comparisons(d.comparisons_json)}
+  ${creatives(d.creative_recommendations_json)}
+  <div class="card"><h3>Evidence cited (${d.evidence_refs_json.length})</h3>
+    <div class="ev">${d.evidence_refs_json.map(e => `<div><span class="mono">${esc(e.source_id)}</span><span>${esc(e.detail)}</span></div>`).join('')}</div>
+  </div>
+  ${c.evaluation?.checks ? `<div class="card"><h3>Evaluator check</h3><p style="margin:0">${statusChip(c.evaluation.verdict === 'PASS' ? 'confirmed' : 'unavailable').replace(/confirmed|unavailable/, esc(c.evaluation.verdict))} ${esc(c.evaluation.reason)}</p>
+    <ul class="plain note" style="margin-top:6px">${c.evaluation.checks.split(' / ').map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
+}
+
+function metricsTable(rows, allocs){
+  if (!rows.length) return '';
+  const funded = new Set(allocs.map(a => a.ad_variant_id + '|' + a.scope.scope_id));
+  const p = rows[0].primary, s = rows[0].secondary;
+  return `<div class="card"><h3>Options compared</h3><div class="scroll"><table>
+    <tr><th>Ad</th><th>Scope</th><th class="num">Spend</th><th class="num">Outcomes</th><th class="num">${esc(human(p?.name))}</th><th></th><th class="num">${esc(human(s?.name))}</th><th>Limit</th></tr>
+    ${rows.map(m => `<tr class="${funded.has(m.ad_variant_id + '|' + m.scope.scope_id) ? 'win' : ''}">
+      <td class="mono">${esc(m.ad_variant_id)}</td><td class="mono">${esc(m.scope.scope_id)}</td>
+      <td class="num">${usd(m.spend_usd)}</td><td class="num">${num(m.qualifying_outcomes)}</td>
+      <td class="num">${m.primary.unit === 'USD' ? usd(m.primary.value) : num(m.primary.value) + ' ' + esc(m.primary.unit)}</td><td>${statusChip(m.primary.status)}</td>
+      <td class="num">${m.secondary.value == null ? '—' : num(m.secondary.value) + '%'} ${m.secondary.denominator ? `<span class="note">(${num(m.secondary.numerator)}/${num(m.secondary.denominator)})</span>` : ''}</td>
+      <td>${limitChip(m.secondary.meets_limit)}</td></tr>`).join('')}
+  </table></div><div class="legend"><span><i style="background:var(--ok-soft)"></i>funded</span><span>limit: ${esc(human(s?.name))} ${cmpOp[s?.operator] || ''} ${esc(s?.limit)}%</span></div></div>`;
+}
+
+function comparisons(list){
+  if (!list.length) return '';
+  return `<div class="card"><h3>A/B comparisons & proposed tests</h3>${list.map(t => `
+    <div style="margin-bottom:12px">
+      <div>${statusChip(t.status)} ${t.comparison_id ? `<span class="mono">${esc(t.comparison_id)}</span>` : ''}</div>
+      <div class="kv" style="margin-top:6px">
+        <div><small>Arms</small><span>${(t.arms||[]).map(esc).join(' vs ')}</span></div>
+        <div><small>Varied</small><span>${(t.varied||[]).map(esc).join('; ') || '—'}</span></div>
+        ${t.winner !== undefined ? `<div><small>Winner</small><span>${esc(t.winner ?? 'none')}</span></div>` : ''}
+        ${t.estimated_cost_usd != null ? `<div><small>Test cost</small><span>${usd(t.estimated_cost_usd)} of ${usd(t.available_for_test_usd)} available ${t.fits_budget ? '<span class="chip ok">fits</span>' : '<span class="chip bad">over</span>'}</span></div>` : ''}
+        ${t.result_date ? `<div><small>Result date</small><span>${esc(t.result_date)} ${t.fits_deadline ? '<span class="chip ok">before deadline</span>' : '<span class="chip warn">after deadline</span>'}</span></div>` : ''}
+      </div>
+      ${t.held_fixed?.length ? `<details class="rawwrap"><summary>Held fixed (${t.held_fixed.length})</summary><ul class="plain">${t.held_fixed.map(h => `<li>${esc(h)}</li>`).join('')}</ul></details>` : ''}
+      ${t.finding ? `<p style="margin:8px 0 0"><b>Finding:</b> ${esc(t.finding)}</p>` : ''}${t.decision_rule ? `<p style="margin:8px 0 0"><b>Decision rule:</b> ${esc(t.decision_rule)}</p>` : ''}
+      <details class="rawwrap"><summary>All fields</summary><pre class="raw">${esc(JSON.stringify(t, null, 2))}</pre></details>
+    </div>`).join('')}</div>`;
+}
+
+function creatives(list){
+  if (!list.length) return '';
+  return `<div class="card"><h3>Creative recommendations</h3>${list.map(x => `
+    <div style="margin-bottom:10px"><span class="chip acc">${esc(x.ad_variant_id)}</span> <b>${esc(x.element)}</b>
+      ${x.reference ? `<div class="note">${esc(x.reference)}</div>` : ''}
+      <div><b>Change:</b> ${esc(x.proposed_change)}</div><div class="note"><b>Why:</b> ${esc(x.reason)}</div></div>`).join('')}</div>`;
+}
+
+const STEP_INFO = {
+  gather_evidence: ['Gather evidence', 'py', 'SQL tools read the request, brief, scopes, ads, deliveries and reports, keeping only records dated by the cutoff.'],
+  campaign_rubric: ['Creative rubric', 'llm', 'A model scores each ad creative against the campaign brief (C1–C6, 0–2 each).'],
+  parse: ['Parse request', 'llm', 'A model turns the free-text request into structured parameters for the planner.'],
+  'planner.allocate': ['Planner: allocate', 'py', 'Deterministic Python ranks eligible options by the objective, applies the limit and caps, and splits the budget.'],
+  facts: ['Facts: comparisons and test math', 'py', 'Python computes completed A/B results and the cost and timing of any proposed test.'],
+  narrate: ['Narrate', 'llm', 'A model writes the rationale, comparisons and creative recommendations from the computed facts.'],
+};
+
+function traceView(c, d){
+  const cited = new Set(d.evidence_refs_json.map(e => e.source_id));
+  return c.steps.map((s, i) => {
+    const key = s.tool || s.llm, [title, kind, desc] = STEP_INFO[key] || [key, '', ''];
+    const [summary, body] = stepBody(key, s, cited, d);
+    return `<details class="step" ${i === 3 ? 'open' : ''}>
+      <summary><span class="n">${i + 1}</span><span class="t">${esc(title)}</span><span class="chip ${kind}">${kind === 'llm' ? 'LLM' : 'Python'}</span><span class="d">${summary}</span></summary>
+      <div class="body"><p class="note" style="margin-top:12px">${esc(desc)}</p>${body}
+      <details class="rawwrap"><summary>Raw step JSON</summary><pre class="raw">${esc(JSON.stringify(s, null, 2))}</pre></details></div></details>`;
+  }).join('') || '<div class="empty">No trace for this case.</div>';
+}
+
+function stepBody(key, s, cited, d){
+  if (key === 'gather_evidence') {
+    const n = s.retrieved.filter(x => cited.has(x)).length;
+    return [`${s.retrieved.length} records · ${n} cited · ${s.after_cutoff_ignored.length} after cutoff`,
+      `<div class="legend"><span><i style="background:var(--accent-soft)"></i>cited in the output</span><span><i style="background:var(--soft)"></i>retrieved, not cited</span></div>
+       <div class="chips">${s.retrieved.map(x => `<span class="chip mono ${cited.has(x) ? 'cited' : ''}">${esc(x)}</span>`).join('')}</div>
+       ${s.after_cutoff_ignored.length ? `<p class="note">Ignored because dated after the cutoff:</p><div class="chips">${s.after_cutoff_ignored.map(x => `<span class="chip bad mono">${esc(typeof x === 'string' ? x : JSON.stringify(x))}</span>`).join('')}</div>` : ''}`];
+  }
+  if (key === 'campaign_rubric') {
+    const ads = Object.values(s.ads || {});
+    return [`${ads.length} creatives scored`, `<div class="scroll"><table><tr><th>Ad</th>${[1,2,3,4,5,6].map(k => `<th class="num">C${k}</th>`).join('')}<th>Strongest</th><th>Weakest</th></tr>
+      ${ads.map(a => `<tr><td class="mono">${esc(a.ad_id)}</td>${[1,2,3,4,5,6].map(k => `<td class="num">${esc(a['C'+k])}</td>`).join('')}
+        <td>${esc(a.strongest_detail)}</td><td><b>${esc(a.weakest_element)}</b><br><span class="note">${esc(a.weakest_detail)}</span></td></tr>`).join('')}</table></div>`];
+  }
+  if (key === 'parse') {
+    const o = s.output || {}, asks = Object.entries(o.asks || {}).filter(([, v]) => v).map(([k]) => human(k));
+    const vals = (o.value_per_outcome_by_ad || []).map(v => `<li><span class="mono">${esc(v.ad_id)}</span>: ${usd(v.value_usd)} <span class="note">— ${esc(v.source)}</span></li>`).join('');
+    const extra = ['signed_block_price_by_ad','max_funded_options','min_confirmed_outcomes','shared_caps','exclusions','test_pricing']
+      .filter(k => o[k] != null && !(Array.isArray(o[k]) && !o[k].length))
+      .map(k => `<div><small>${esc(human(k))}</small><span class="mono">${esc(JSON.stringify(o[k]))}</span></div>`).join('');
+    return [asks.length ? 'asks: ' + esc(asks.join(', ')) : 'allocation only',
+      `${o.notes ? `<p>${esc(o.notes)}</p>` : ''}${vals ? `<p class="note">Values per outcome</p><ul class="plain">${vals}</ul>` : ''}
+       ${extra ? `<div class="kv">${extra}</div>` : ''}<div class="chips" style="margin-top:10px">${Object.entries(o.asks || {}).map(([k, v]) => `<span class="chip ${v ? 'acc' : ''}">${v ? '✓' : '✗'} ${esc(human(k))}</span>`).join('')}</div>`];
+  }
+  if (key === 'planner.allocate') {
+    const won = new Set((s.allocations || []).map(a => a.ad_variant_id + '|' + a.scope.scope_id));
+    const opts = [...(s.options || [])].sort((a, b) => (b.eligible && b.meets_limit !== false) - (a.eligible && a.meets_limit !== false) || (b.score ?? -1e9) - (a.score ?? -1e9));
+    return [`${opts.length} options · ${s.allocations.length} funded · ${usd(s.unallocated)} unspent`,
+      `<div class="scroll"><table><tr><th>Ad</th><th>Scope</th><th class="num">Spend</th><th class="num">Outcomes</th><th class="num">Limit rate</th><th class="num">Score</th><th>Status</th></tr>
+      ${opts.map(o => {
+        const w = won.has(o.ad_id + '|' + o.scope_id), a = (s.allocations || []).find(x => x.ad_variant_id === o.ad_id && x.scope.scope_id === o.scope_id);
+        const st = w ? `<span class="chip ok">funded ${usd(a.allocation_usd)}</span>` : !o.eligible ? '<span class="chip bad">ineligible</span>' : o.meets_limit === false ? '<span class="chip bad">breaks limit</span>' : (o.notes || []).length ? '<span class="chip warn">excluded</span>' : '<span class="chip">ranked lower</span>';
+        return `<tr class="${w ? 'win' : ''}"><td class="mono">${esc(o.ad_id)}</td><td class="mono">${esc(o.scope_id)}</td><td class="num">${usd(o.spend)}</td>
+          <td class="num">${num(o.outcomes)} ${o.outcome_status && o.outcome_status !== 'confirmed' ? statusChip(o.outcome_status) : ''}</td>
+          <td class="num">${o.sec_rate == null ? '—' : num(o.sec_rate) + '%'}</td><td class="num">${o.score == null ? '—' : num(o.score)}</td>
+          <td>${st}${(o.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join('')}</td></tr>`;
+      }).join('')}</table></div>
+      ${Object.keys(s.caps || {}).length ? `<p class="note">Spend caps applied</p><ul class="plain">${Object.values(s.caps).map(c => `<li><span class="mono">${esc(c.limit_id || '')}</span> ${esc(c.ad_id || '')} in ${esc(c.scope_id || '')}: max ${usd(c.max_spend_usd)}${c.reason ? ` — <span class="note">${esc(c.reason)}</span>` : ''}</li>`).join('')}</ul>` : ''}`];
+  }
+  if (key === 'facts') {
+    const cc = s.completed_comparisons || [], tm = s.test_math;
+    return [`${cc.length} completed comparison${cc.length === 1 ? '' : 's'}${tm ? ' · test math' : ''}`,
+      (cc.length ? cc.map(x => `<p style="margin:8px 0 4px"><span class="mono">${esc(x.comparison_id)}</span> <span class="note">reported ${esc(x.reported_on)}</span></p><div class="scroll"><table><tr><th>Arm</th><th>Ads</th><th class="num">Spend</th><th class="num">Outcomes</th><th class="num">Cost / outcome</th><th class="num">Limit rate</th><th>Limit</th></tr>${(x.arms || []).map(a => `<tr><td class="mono">${esc(a.arm_id)}</td><td class="mono">${esc((a.ad_ids || []).join(', '))}</td><td class="num">${usd(a.spend_usd)}</td><td class="num">${num(a.qualifying_outcomes)}</td><td class="num">${a.cost_per_outcome == null ? '—' : usd(a.cost_per_outcome)}</td><td class="num">${a.secondary_rate_pct == null ? '—' : num(a.secondary_rate_pct) + '%'} <span class="note">${esc(a.secondary_counts || '')}</span></td><td>${limitChip(a.meets_limit)}</td></tr>`).join('')}</table></div>`).join('') : '<p class="note">No completed comparison applies to this request.</p>') +
+      (tm ? `<div class="kv">${Object.entries(tm).map(([k, v]) => `<div><small>${esc(human(k))}</small><span>${typeof v === 'boolean' ? (v ? '<span class="chip ok">yes</span>' : '<span class="chip bad">no</span>') : /usd/.test(k) ? usd(v) : esc(v)}</span></div>`).join('')}</div>` : '')];
+  }
+  if (key === 'narrate') {
+    const o = s.output || {}, final = new Set(d.evidence_refs_json.map(e => e.source_id + '|' + e.detail));
+    const extra = o.extra_evidence_refs || [];
+    return [`rationale + ${extra.length} evidence notes`,
+      `<p class="rationale">${esc(o.rationale)}</p>${extra.length ? `<p class="note">Evidence notes suggested by the model</p><div class="ev">${extra.map(e => `<div><span class="mono">${esc(e.source_id)}</span><span>${esc(e.detail)} ${final.has(e.source_id + '|' + e.detail) ? '' : '<span class="chip warn">not in final output</span>'}</span></div>`).join('')}</div>` : ''}`];
+  }
+  return ['', ''];
+}
+
+init();
+</script>
+</body>
+</html>
