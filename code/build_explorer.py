@@ -72,6 +72,9 @@ def main() -> int:
     ap.add_argument("--evaluation", default=str(ROOT / "code" / "evaluation" / "evaluation.md"))
     ap.add_argument("--traces", default=str(ROOT / "submission-stage" / "evaluation" / "traces"))
     ap.add_argument("--dest", default=str(ROOT / "docs" / "data"))
+    ap.add_argument("--submitted", default=None,
+                    help="the submitted output.csv; rows that differ from it are marked as regenerated")
+    ap.add_argument("--label", default="submitted output.csv", help="what --output is, shown on the page")
     args = ap.parse_args()
 
     csv.field_size_limit(sys.maxsize)
@@ -79,6 +82,7 @@ def main() -> int:
     briefs = load_briefs(Path(args.briefs))
     verdicts = load_verdicts(Path(args.evaluation))
     traces = Path(args.traces)
+    submitted = {r["case_id"]: r for r in csv.DictReader(open(args.submitted, encoding="utf-8"))} if args.submitted else {}
 
     dest = Path(args.dest)
     (dest / "cases").mkdir(parents=True, exist_ok=True)
@@ -130,8 +134,12 @@ def main() -> int:
             "evidence": len(decision["evidence_refs_json"]),
             "verdict": v.get("verdict", "n/a"),
             "has_trace": bool(steps),
+            "regenerated": bool(submitted) and submitted.get(cid) != row,
         })
         case = {"request": req, "campaign": camp, "decision": decision, "evaluation": v, "steps": steps}
+        if index[-1]["regenerated"]:
+            old = submitted[cid]
+            case["submitted"] = {k: old[k] for k in row if old.get(k) != row[k]}
         (dest / "cases" / f"{cid}.json").write_text(
             json.dumps(finite(case), allow_nan=False, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
@@ -144,6 +152,8 @@ def main() -> int:
         "proposed_tests": sum(r["proposed_tests"] for r in index),
         "completed_comparisons": sum(r["completed_comparisons"] for r in index),
         "brands": len({r["brand"] for r in index}),
+        "source": args.label,
+        "regenerated": [r["id"] for r in index if r["regenerated"]],
     }
     (dest / "index.json").write_text(
         json.dumps(finite({"meta": meta, "cases": index}), allow_nan=False, ensure_ascii=False, separators=(",", ":")),

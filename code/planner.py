@@ -145,6 +145,9 @@ def score(opt: Option, objective: str, value: float, incentive: float) -> float:
     return n / sp  # max_confirmed_outcomes
 
 
+OBJECTIVES = ("cost_per_outcome", "net_value", "max_confirmed_outcomes")
+
+
 def allocate(ev: Evidence, params: dict | None = None) -> dict:
     """Return allocations, unallocated budget, the scored options and the caps used."""
     params = params or {}
@@ -164,6 +167,13 @@ def allocate(ev: Evidence, params: dict | None = None) -> dict:
     caps = ad_caps(ev)
     scope_cap = {s["scope_id"]: (s["max_spend_usd"] if s["max_spend_usd"] is not None else math.inf)
                  for s in ev.scopes if s["eligible"]}
+
+    if objective not in OBJECTIVES:
+        # No silent fallback to another ranking rule: fund nothing and say why.
+        for o in opts:
+            o.notes.append(f"request objective missing or unknown ({objective!r}); nothing can be ranked")
+        return {"allocations": [], "unallocated": round(max(budget, 0.0), 2), "options": opts, "fundable": [],
+                "caps": caps, "scope_cap": scope_cap, "budget": budget}
 
     fundable = []
     for o in opts:
@@ -205,6 +215,13 @@ def allocate(ev: Evidence, params: dict | None = None) -> dict:
         for o in fundable:
             price = blocks.get(o.ad_id)
             if price is None or price > left or price > scope_cap.get(o.scope_id, math.inf):
+                continue
+            # A signed block must also respect the ad's own limit and any shared cap that covers it.
+            cap = caps.get((o.scope_id, o.ad_id))
+            if cap is not None and cap["max_spend_usd"] is not None and price > cap["max_spend_usd"] + 1e-9:
+                continue
+            if any(price > c["cap_usd"] + 1e-9 for c in shared
+                   if (not c.get("ad_ids") or o.ad_id in c["ad_ids"]) and (not c.get("scope_ids") or o.scope_id in c["scope_ids"])):
                 continue
             proj = math.floor(price / o.spend * o.outcomes)
             o.block_price, o.projected_outcomes = price, proj

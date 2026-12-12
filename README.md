@@ -11,7 +11,7 @@ SQLite · ffmpeg.
 |---|---|
 | Requests answered | **500** across 30 client campaigns |
 | Accuracy on worked examples | **37 / 37** plans match the reference allocations and unallocated budget exactly |
-| Independent evaluator | **500 / 500 PASS** on evidence, reasoning and decision checks |
+| Independent evaluator | **500 / 500 PASS** on evidence, reasoning and decision checks (submitted run). A rationale check added after submission found 2 placeholder rationales; the refined run is 500/500 with identical decisions: see [docs/POST_SUBMISSION.md](docs/POST_SUBMISSION.md) |
 | Cost of the full run | **$13.16** (≈ $0.026 per request) + $3.06 one-time creative analysis |
 | LLM calls per request | 2 (batched); creatives analysed once and reused |
 
@@ -106,10 +106,11 @@ Requires `ffmpeg` on `PATH` for video contact sheets. Details: [code/README.md](
 
 [`docs/index.html`](docs/index.html) is a static page for browsing all 500 decisions: search and filter the requests, then open one to see what was funded and why, the options compared, the evidence cited and the evaluator check, and the six-step agent trace (evidence, creative rubric, parse, planner, facts, narrate). It needs no build step to host: serve `docs/` with GitHub Pages, Vercel or any static host. Locally: `python3 -m http.server -d docs`.
 
-Its data (`docs/data/`) is generated from the submitted `output.csv`, the scored traces and `code/evaluation/evaluation.md`:
+Its data (`docs/data/`) currently shows the refined run after submission, with the two regenerated cases marked:
 
 ```bash
-python3 code/build_explorer.py --traces <folder with case_*.json traces>
+python3 code/build_explorer.py --output code/runs/postfix/output.csv --traces code/runs/traces \
+  --evaluation code/evaluation/postfix/evaluation.md --submitted output.csv --label "refined run after submission"
 ```
 
 ## Repository map
@@ -118,6 +119,7 @@ python3 code/build_explorer.py --traces <folder with case_*.json traces>
 |---|---|
 | [`code/`](code/) | The agent, evaluator and usage report ([solution README](code/README.md)) |
 | [`docs/index.html`](docs/index.html) | Decision Explorer page and its data (`docs/data/`) |
+| [`docs/POST_SUBMISSION.md`](docs/POST_SUBMISSION.md) | Changes and re-run after submission, compared with the submitted results |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Component tour in plain words + diagram |
 | [`docs/RATIONALE.md`](docs/RATIONALE.md) | Design decisions, trade-offs, next steps |
 | [`docs/CHALLENGE.md`](docs/CHALLENGE.md) | Original challenge README |

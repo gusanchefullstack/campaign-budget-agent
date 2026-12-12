@@ -192,7 +192,9 @@ async function init(){
     [usd(m.allocated) + ` <small>(${Math.round(100*m.allocated/m.budget)}%)</small>`, 'allocated'],
     [m.completed_comparisons, 'completed A/B comparisons used'], [m.proposed_tests, 'new tests proposed'],
     [`${m.pass}/${m.cases}`, 'evaluator PASS'],
-  ].map(([b, s]) => `<div class="stat"><b>${b}</b><small>${s}</small></div>`).join('');
+  ].map(([b, s]) => `<div class="stat"><b>${b}</b><small>${s}</small></div>`).join('')
+  + (m.source ? `<div class="stat"><b style="font-size:13px;font-weight:600">Data</b><small>${esc(m.source)}${(m.regenerated||[]).length ? ': ' + m.regenerated.map(id => `<a href="#${esc(id)}">${esc(id)}</a>`).join(', ') : ''}</small></div>` : '');
+  sizeLayout();
   const brands = [...new Set(CASES.map(c => c.brand))].sort();
   $('#fBrand').insertAdjacentHTML('beforeend', brands.map(b => `<option>${esc(b)}</option>`).join(''));
   const objs = [...new Set(CASES.map(c => c.objective))].sort();
@@ -225,7 +227,7 @@ function renderList(){
     return `<li role="option" data-id="${c.id}" class="${c.id === current ? 'active' : ''}" aria-selected="${c.id === current}">
       <div class="l1"><span>${esc(c.id)} · ${esc(c.brand)}</span><span class="mono">${usd(c.allocated)} / ${usd(c.budget)}</span></div>
       <div class="l2">${esc(c.question)}</div>
-      <div class="l3">${funded}${c.proposed_tests ? '<span class="chip">test proposed</span>' : ''}${c.completed_comparisons ? '<span class="chip">A/B result</span>' : ''}</div></li>`;
+      <div class="l3">${funded}${c.regenerated ? '<span class="chip warn">regenerated</span>' : ''}${c.proposed_tests ? '<span class="chip">test proposed</span>' : ''}${c.completed_comparisons ? '<span class="chip">A/B result</span>' : ''}</div></li>`;
   }).join('') || '<li class="note">No cases match.</li>';
 }
 $('#list').addEventListener('click', e => { const li = e.target.closest('li[data-id]'); if (li) open(li.dataset.id); });
@@ -253,14 +255,15 @@ function renderCase(id, c){
     <div class="case-head">
       <h2>${esc(id)} · ${esc(s.brand)}</h2>
       <div class="sub">${esc(c.campaign?.title || '')} <span class="mono">(${esc(r.campaign_id)})</span>
-        · evaluator ${s.verdict === 'PASS' ? '<span class="chip ok">PASS</span>' : `<span class="chip bad">${esc(s.verdict)}</span>`}</div>
+        · evaluator ${s.verdict === 'PASS' ? '<span class="chip ok">PASS</span>' : `<span class="chip bad">${esc(s.verdict)}</span>`}
+        ${s.regenerated ? '<span class="chip warn">regenerated after submission</span>' : ''}</div>
     </div>
     <div class="tabs" role="tablist">
       <button data-tab="decision" class="${tab==='decision'?'on':''}">Decision</button>
       <button data-tab="trace" class="${tab==='trace'?'on':''}">Agent trace (${c.steps.length} steps)</button>
     </div>
     <div id="pane"></div>
-    <footer class="foot">Data: the submitted <code>output.csv</code>, the scored agent traces and the evaluator report. Rebuild with <code>python3 code/build_explorer.py</code>.</footer>`;
+    <footer class="foot">Data: ${esc(DATA.meta.source || 'output.csv')}, with its agent traces and evaluator report. Rebuild with <code>python3 code/build_explorer.py</code>.</footer>`;
   $('#main').querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderCase(id, c); });
   $('#pane').innerHTML = tab === 'decision' ? decisionView(r, d, c, sec) : traceView(c, d);
   $('#main').scrollTop = 0;
@@ -291,7 +294,8 @@ function decisionView(r, d, c, sec){
     </div>
     <div class="bar">${bar}</div><div class="note">${usd(budget - unalloc)} of ${usd(budget)} allocated</div>
   </div>
-  <div class="card"><h3>Why</h3><p class="rationale">${esc(d.rationale)}</p></div>
+  <div class="card"><h3>Why</h3><p class="rationale">${esc(d.rationale)}</p>
+    ${c.submitted?.rationale !== undefined ? `<p class="note" style="margin:10px 0 0"><span class="chip warn">submitted version</span> The submitted row's rationale was <code>${esc(c.submitted.rationale)}</code>. The rationale check now rejects text like that, and this case was regenerated after submission; the allocation did not change. See the Validate step in the trace.</p>` : ''}</div>
   ${metricsTable(d.decision_metrics_json, allocs)}
   ${comparisons(d.comparisons_json)}
   ${creatives(d.creative_recommendations_json)}
@@ -350,6 +354,7 @@ const STEP_INFO = {
   'planner.allocate': ['Planner: allocate', 'py', 'Deterministic Python ranks eligible options by the objective, applies the limit and caps, and splits the budget.'],
   facts: ['Facts: comparisons and test math', 'py', 'Python computes completed A/B results and the cost and timing of any proposed test.'],
   narrate: ['Narrate', 'llm', 'A model writes the rationale, comparisons and creative recommendations from the computed facts.'],
+  validate: ['Validate', 'py', 'Python checks the rationale before the row is written: one retry with feedback if it fails, then a rationale built from the planner facts. Evidence notes that were not used are listed.'],
 };
 
 function traceView(c, d){
@@ -414,6 +419,15 @@ function stepBody(key, s, cited, d){
     const extra = o.extra_evidence_refs || [];
     return [`rationale + ${extra.length} evidence notes`,
       `<p class="rationale">${esc(o.rationale)}</p>${extra.length ? `<p class="note">Evidence notes suggested by the model</p><div class="ev">${extra.map(e => `<div><span class="mono">${esc(e.source_id)}</span><span>${esc(e.detail)} ${final.has(e.source_id + '|' + e.detail) ? '' : '<span class="chip warn">not in final output</span>'}</span></div>`).join('')}</div>` : ''}`];
+  }
+  if (key === 'validate') {
+    const p = s.rationale_problems || [], dr = s.dropped_evidence_refs || [], w = s.rationale_warnings || [];
+    const sum = p.length ? (s.fallback ? 'failed twice, fallback used' : 'failed, retried, passed') : 'passed';
+    return [`rationale ${sum}${dr.length ? ` · ${dr.length} note${dr.length === 1 ? '' : 's'} not used` : ''}`,
+      (p.length ? `<p><span class="chip bad">rejected</span> ${p.map(esc).join('; ')}</p>
+        <p class="note">Retried once with the reason. ${s.fallback ? 'The retry also failed, so the rationale was built from the planner facts.' : 'The retry passed and is the rationale shown in the Decision tab.'}</p>` : '<p><span class="chip ok">passed</span> The model rationale is a real explanation.</p>')
+      + (w.length ? `<p>${w.map(x => `<span class="chip warn">${esc(x)}</span>`).join(' ')}</p>` : '')
+      + (dr.length ? `<p class="note">Evidence notes from the model that were not used</p><div class="ev">${dr.map(e => `<div><span class="mono">${esc(e.source_id)}</span><span>${esc(e.detail)} <span class="chip">${esc(e.why)}</span></span></div>`).join('')}</div>` : '')];
   }
   return ['', ''];
 }

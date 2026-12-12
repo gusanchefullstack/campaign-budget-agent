@@ -10,6 +10,7 @@ import json
 import threading
 from pathlib import Path
 
+import checks
 import facts
 import llm
 import media
@@ -134,10 +135,36 @@ class Case:
         self.tmath = facts.test_math(parsed.get("test_pricing"), self.plan_["unallocated"])
         peer_ids = {a["ad_id"] for a in tools.get_campaign_ads(self.req["campaign_id"])}
         self.valid = self.ev.source_ids() | peer_ids
-        return narrate_call(self.ev, self.plan_, self.metrics, self.comps, self.tmath, parsed, self.rubric, self.valid)
+        self.narrate_kwargs = narrate_call(self.ev, self.plan_, self.metrics, self.comps, self.tmath, parsed,
+                                           self.rubric, self.valid)
+        return self.narrate_kwargs
 
     def finish(self, text: dict) -> dict:                    # stage 4: validate + assemble
-        return assemble(self, text)
+        return assemble(self, *validate_narration(self, text))
+
+
+def validate_narration(cs: "Case", text: dict) -> tuple[dict, dict]:
+    """Check the model's rationale before it can reach the output row.
+
+    A failing rationale gets one synchronous retry that tells the model what was wrong (a
+    different payload, so it never replays the cached answer). If the retry fails too, the
+    rationale is rebuilt from the planner's facts. Everything is recorded in the trace.
+    """
+    step = {"tool": "validate", "rationale_problems": checks.rationale_problems(text.get("rationale")),
+            "retried": False, "fallback": False, "original_output": text}
+    if step["rationale_problems"]:
+        kw = dict(cs.narrate_kwargs, purpose="narrate_retry")
+        kw["content"] = kw["content"] + (
+            "\n\nYOUR PREVIOUS ANSWER WAS REJECTED: " + "; ".join(step["rationale_problems"])
+            + ". Answer again in full. The rationale must be 2-4 complete, specific sentences as instructed.")
+        retry = llm.call_json(**kw)
+        step["retried"], step["retry_output"] = True, retry
+        step["retry_problems"] = checks.rationale_problems(retry.get("rationale"))
+        if step["retry_problems"]:
+            retry = dict(retry, rationale=checks.fallback_rationale(cs.req, cs.plan_))
+            step["fallback"] = True
+        text = retry
+    return text, step
 
 
 def run_case(req: dict) -> dict:
@@ -146,7 +173,7 @@ def run_case(req: dict) -> dict:
     return c.finish(llm.call_json(**narrate_kwargs))
 
 
-def assemble(cs: "Case", text: dict) -> dict:
+def assemble(cs: "Case", text: dict, check: dict | None = None) -> dict:
     req, ev, plan, metrics, comps, tmath = cs.req, cs.ev, cs.plan_, cs.metrics, cs.comps, cs.tmath
     valid, parsed, params, rubric = cs.valid, cs.parsed, cs.params, cs.rubric
     # Deterministic post-processing: attach test math, drop unknown citations, keep numbers authoritative.
@@ -173,9 +200,12 @@ def assemble(cs: "Case", text: dict) -> dict:
                 if c.get("source_id") in (None, *valid)]
     refs = facts.evidence_refs(ev, plan, plan["options"])
     seen = {r["source_id"] for r in refs}
+    dropped = []
     for r in text["extra_evidence_refs"]:
         if r["source_id"] in valid and r["source_id"] not in seen:
             refs.append(r); seen.add(r["source_id"])
+        else:  # reported in the trace instead of vanishing silently
+            dropped.append({**r, "why": "already cited" if r["source_id"] in seen else "not a valid source_id for this case"})
 
     row = {"case_id": req["case_id"], "allocations_json": plan["allocations"],
            "unallocated_budget_usd": plan["unallocated"], "decision_metrics_json": metrics,
@@ -196,7 +226,12 @@ def assemble(cs: "Case", text: dict) -> dict:
                   "unallocated": plan["unallocated"],
                   "caps": {f"{k[0]}|{k[1]}": v for k, v in plan["caps"].items()}},
                  {"tool": "facts", "completed_comparisons": comps, "test_math": tmath},
-                 {"llm": "narrate", "output": text},
+                 {"llm": "narrate", "output": text if not (check or {}).get("retried") else check.get("original_output")},
+                 {**{k: v for k, v in (check or {"tool": "validate", "rationale_problems": [], "retried": False,
+                                                 "fallback": False}).items() if k != "original_output"},
+                  "rationale_warnings": checks.rationale_warnings(row["rationale"], plan["unallocated"],
+                                                                  sum(a["allocation_usd"] for a in plan["allocations"])),
+                  "dropped_evidence_refs": dropped},
              ],
              "output": row}
     (TRACE_DIR / f"{req['case_id']}.json").write_text(json.dumps(trace, indent=1, default=str))

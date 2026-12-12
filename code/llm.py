@@ -82,9 +82,21 @@ def _prepare(purpose, case_id, system, content, schema, max_tokens=4000, model=N
     return _key(payload), params, model
 
 
+def _digest(result) -> str:
+    return hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+
+
 def _cached(key):
+    """Replay a saved response. Entries written since the integrity change carry the model, request id,
+    time and a hash of the result; a hash mismatch means the file was edited after the API answered."""
     f = CACHE_DIR / f"{key}.json"
-    return json.loads(f.read_text())["result"] if f.exists() else None
+    if not f.exists():
+        return None
+    d = json.loads(f.read_text())
+    meta = d.get("meta")
+    if meta and meta.get("result_sha256") != _digest(d["result"]):
+        raise RuntimeError(f"cache entry {key[:12]} was modified after it was written (hash mismatch)")
+    return d["result"]
 
 
 def _finish(key, purpose, case_id, model, msg, *, batch: bool, request_id=None) -> dict:
@@ -98,7 +110,9 @@ def _finish(key, purpose, case_id, model, msg, *, batch: bool, request_id=None) 
         raise RuntimeError(f"{purpose}/{case_id}: stop_reason={msg.stop_reason}")
     result = json.loads("".join(b.text for b in msg.content if b.type == "text"))
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    (CACHE_DIR / f"{key}.json").write_text(json.dumps({"payload_key": key, "result": result}))
+    meta = {"model": model, "purpose": purpose, "case_id": case_id, "request_id": request_id, "batch": batch,
+            "written_at": time.time(), "result_sha256": _digest(result)}
+    (CACHE_DIR / f"{key}.json").write_text(json.dumps({"payload_key": key, "result": result, "meta": meta}))
     return result
 
 
@@ -156,7 +170,8 @@ def call_json_batch(calls: list[dict], poll_s: int = 30, label: str = "batch") -
             c, key, _, model = prepared[i]
             if r.result.type == "succeeded":
                 try:
-                    results[i] = _finish(key, c["purpose"], c["case_id"], model, r.result.message, batch=True)
+                    results[i] = _finish(key, c["purpose"], c["case_id"], model, r.result.message, batch=True,
+                                         request_id=f"{batch.id}/{r.custom_id}")
                 except Exception as e:  # truncated/invalid output: retry synchronously
                     print(f"  [{label}] {c['case_id']}: {e}; retrying sync", flush=True)
                     retry.append(i)

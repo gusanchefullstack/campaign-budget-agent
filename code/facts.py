@@ -47,6 +47,8 @@ def _primary_value(o: Option, req: dict):
     if o.outcome_status != "confirmed":
         return None
     obj = req["objective"]
+    if obj not in ("cost_per_outcome", "net_value", "max_confirmed_outcomes"):
+        return None  # unknown objective: report no value rather than a net-value guess
     if obj == "cost_per_outcome":
         return o.cpa
     if obj == "max_confirmed_outcomes":

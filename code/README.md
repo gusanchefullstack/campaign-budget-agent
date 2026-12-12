@@ -131,7 +131,7 @@ Results:
 
 - Worked samples (accuracy): 37/37 PASS, 37/37 allocation and unallocated-budget matches with
   the worked plans, and a comparison is produced for every sample that has one.
-- Scored set (internal consistency): 500/500 PASS in `evaluation/evaluation.md`. The first
+- Scored set (internal consistency): 500/500 PASS in `evaluation/evaluation.md` (submitted run; with the rationale check added later it is 498/500, and the refined run is 500/500 in `evaluation/postfix/evaluation.md`, see `docs/POST_SUBMISSION.md`). The first
   pass found 10 failures (an ad that ran twice in one placement was not pooled); the planner
   was fixed and those cases re-run, not hand-edited.
 - An allocator written separately during development agrees on 439 of 500 scored plans. The

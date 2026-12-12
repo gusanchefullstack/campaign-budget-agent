@@ -9,11 +9,14 @@ Reasoning  - each reported primary/secondary value matches an independent recomp
              analyzed comparisons use visible tests and correct arm IDs; single-element
              credit is only given when the test changed one element; proposed-test cost
              equals arms x price + fees and fits_budget compares it with the money left.
+Text       - the rationale is a real explanation (not empty, a placeholder or a fragment);
+             it should account for any unallocated budget (warning only).
 Coverage   - the answer addresses what the request asked for (test design, test cost,
              creative edit or brief, completed comparison); warnings only.
 Decision   - allocations + unallocated == budget; only eligible case scopes; funded
              options are confirmed and meet the secondary limit; scope caps, latest ad
-             limits and parsed shared caps hold; no better-ranked fundable option was
+             limits and parsed shared caps hold, and each parsed shared cap's amount is found in
+             its quoted source or the ad-limit records it cites; no better-ranked fundable option was
              left with room while a worse one was funded (greedy optimality).
 
 With --gold (sample run) it also diffs allocations against the worked plans.
@@ -32,6 +35,9 @@ import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import checks  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT.parent / "dataset"
@@ -211,6 +217,21 @@ def evaluate_case(req, row, trace):
             seg = q("video_segment_metrics.sqlite", "select * from video_segment_metrics where segment_report_id=?", (cr["source_id"],))
             if not seg:
                 issues.append(f"creative cites unknown segment {cr['source_id']}")
+    # Text: the rationale must be a real explanation; the same rules the agent enforces before writing a row.
+    issues += checks.rationale_problems(row["rationale"])
+    warns += checks.rationale_warnings(row["rationale"], float(row["unallocated_budget_usd"]),
+                                       sum(a["allocation_usd"] for a in allocs))
+    # Shared caps come from the parse model: check each amount against its quoted source, not the parse itself.
+    for c in params.get("shared_caps") or []:
+        src = c.get("source") or ""
+        nums = {float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", src)}
+        cited = re.findall(r"ad-limit_\d+", src)
+        if cited:
+            ph = ",".join("?" * len(cited))
+            nums |= {r["max_spend_usd"] for r in q("ad_limits.sqlite", f"select max_spend_usd from ad_limits where limit_id in ({ph})", tuple(cited))
+                     if r["max_spend_usd"] is not None}
+        if float(c["cap_usd"]) not in nums:
+            warns.append(f"shared cap ${c['cap_usd']:g} not found in its source text or cited limits")
     # Coverage: does the answer address what the request asked for (as parsed from the question)?
     parsed = next((s["output"] for s in trace["steps"] if s.get("llm") == "parse"), None) if trace else None
     if parsed:
@@ -289,6 +310,7 @@ def main():
     ap.add_argument("--gold", action="store_true")
     ap.add_argument("--csv", default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--traces", default=None, help="trace folder (default: code/runs/traces, then code/evaluation/traces)")
     a = ap.parse_args()
     reqs = list(csv.DictReader(open(DATA / ("sample_marketing_requests.csv" if a.sample else "marketing_requests.csv"), encoding="utf-8")))
     path = Path(a.csv) if a.csv else (ROOT / "runs" / "sample" / "output.csv" if a.sample else ROOT.parent / "output.csv")
@@ -300,7 +322,7 @@ def main():
         if row is None:
             results.append({"case_id": r["case_id"], "verdict": "FAIL", "issues": ["missing from output"], "warnings": [], "steps": []})
             continue
-        tp = ROOT / "runs" / "traces" / f"{r['case_id']}.json"
+        tp = (Path(a.traces) if a.traces else ROOT / "runs" / "traces") / f"{r['case_id']}.json"
         if not tp.exists():  # shipped copy of the scored traces in code.zip
             tp = ROOT / "evaluation" / "traces" / f"{r['case_id']}.json"
         trace = json.loads(tp.read_text()) if tp.exists() else None
@@ -319,7 +341,8 @@ def main():
              + ", ".join(f"{k} {v}" for k, v in sorted(cnt.items())), "",
              "Checks per case (independent SQL re-derivation, not the planner): evidence retrieval and citation validity at the "
              "`as_of` cutoff; metric values, comparison IDs/arms, single-element credit and proposed-test cost; budget sum, "
-             "eligibility, secondary gate, scope/ad/shared caps and greedy optimality of the allocation.", ""]
+             "eligibility, secondary gate, scope/ad/shared caps (shared-cap amounts checked against their sources) and greedy "
+             "optimality of the allocation; rationale text is a real explanation.", ""]
     if gold:
         m = sum(x.get("gold_allocation_match", False) for x in results)
         lines += [f"Gold allocation match on worked samples: {m}/{len(results)}. "
