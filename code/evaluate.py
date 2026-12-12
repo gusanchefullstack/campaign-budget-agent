@@ -301,6 +301,8 @@ def main():
             results.append({"case_id": r["case_id"], "verdict": "FAIL", "issues": ["missing from output"], "warnings": [], "steps": []})
             continue
         tp = ROOT / "runs" / "traces" / f"{r['case_id']}.json"
+        if not tp.exists():  # shipped copy of the scored traces in code.zip
+            tp = ROOT / "evaluation" / "traces" / f"{r['case_id']}.json"
         trace = json.loads(tp.read_text()) if tp.exists() else None
         res = evaluate_case(r, row, trace)
         if gold:

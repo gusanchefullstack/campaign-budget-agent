@@ -21,6 +21,15 @@ Optional environment variables: `CAMPAIGN_AGENT_MODEL` (default `claude-opus-5-5
 
 The dataset is read from `../dataset/` (the kickoff folder next to `code/`).
 
+## Package layout (`code.zip`)
+
+The files in `code.zip` are the contents of the `code/` folder: unzip them into `code/` of
+the challenge checkout, next to `dataset/`. `evaluation/evaluation.md` has one verdict per
+scored case. `evaluation/usage_report.md` has the token and cost figures of the run that
+produced the submitted `output.csv`. `evaluation/traces/<case_id>.json` holds the 500 scored
+agent traces; a local run writes new traces to `runs/traces/`, and the evaluator reads that
+folder first, then the shipped copy. `.env.example` is the configuration template.
+
 ## Reproduce `output.csv`
 
 From the repository root:
